@@ -48,6 +48,9 @@ enum ZipHelper {
                 state: nil)
             var status = compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
             guard status == COMPRESSION_STATUS_OK else { throw ZipError.inflateFailed }
+            // init 会清掉 src 字段，必须在 init 之后重新设置
+            stream.src_ptr = base.assumingMemoryBound(to: UInt8.self)
+            stream.src_size = data.count
             defer { compression_stream_destroy(&stream) }
             var noProgress = 0
             repeat {
@@ -89,6 +92,9 @@ enum ZipHelper {
                 state: nil)
             var status = compression_stream_init(&stream, COMPRESSION_STREAM_ENCODE, COMPRESSION_ZLIB)
             guard status == COMPRESSION_STATUS_OK else { throw ZipError.deflateFailed }
+            // init 会清掉 src 字段，必须在 init 之后重新设置
+            stream.src_ptr = base.assumingMemoryBound(to: UInt8.self)
+            stream.src_size = data.count
             defer { compression_stream_destroy(&stream) }
             var noProgress = 0
             repeat {
