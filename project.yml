@@ -16,6 +16,39 @@ targets:
     dependencies:
       - package: Zsign
         product: Zsign
+    info:
+      path: SignApp/Info.plist
+      properties:
+        CFBundleDisplayName: "签名助手"
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.benediq.signapp.ipa
+            UTTypeDescription: iOS App Archive
+            UTTypeConformsTo:
+              - public.data
+              - public.archive
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - ipa
+          - UTTypeIdentifier: com.benediq.signapp.p12
+            UTTypeDescription: PKCS12 Certificate
+            UTTypeConformsTo:
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - p12
+          - UTTypeIdentifier: com.benediq.signapp.mobileprovision
+            UTTypeDescription: Provisioning Profile
+            UTTypeConformsTo:
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - mobileprovision
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.benediq.signapp

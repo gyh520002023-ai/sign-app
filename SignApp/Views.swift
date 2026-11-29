@@ -95,7 +95,7 @@ struct AppsView: View {
                 }
             }
             .fileImporter(isPresented: $showImporter,
-                          allowedContentTypes: [.data],
+                          allowedContentTypes: [.data, .item],
                           allowsMultipleSelection: false) { result in
                 handleImport(result)
             }
@@ -166,8 +166,7 @@ struct AppsView: View {
 
 struct CertsView: View {
     @EnvironmentObject private var store: Store
-    @State private var showP12Importer = false
-    @State private var showProvImporter = false
+    @State private var showImporter = false
     @State private var pendingP12: URL? = nil
     @State private var pendingProv: URL? = nil
     @State private var showPasswordAlert = false
@@ -211,35 +210,32 @@ struct CertsView: View {
             .navigationTitle("证书")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showP12Importer = true } label: {
+                    Button { showImporter = true } label: {
                         Image(systemName: "plus")
                     }
                 }
             }
-            .fileImporter(isPresented: $showP12Importer,
-                          allowedContentTypes: [.data],
-                          allowsMultipleSelection: false) { result in
-                if case .success(let urls) = result, let url = urls.first {
-                    guard url.pathExtension.lowercased() == "p12" else {
-                        errorMsg = "请选择 .p12 证书文件"
-                        return
+            .fileImporter(isPresented: $showImporter,
+                          allowedContentTypes: [.data, .item],
+                          allowsMultipleSelection: true) { result in
+                guard case .success(let urls) = result else { return }
+                var p12: URL? = nil
+                var prov: URL? = nil
+                for url in urls {
+                    switch url.pathExtension.lowercased() {
+                    case "p12": p12 = copyToTemp(url)
+                    case "mobileprovision": prov = copyToTemp(url)
+                    default: break
                     }
-                    pendingP12 = copyToTemp(url)
-                    showProvImporter = true
                 }
-            }
-            .fileImporter(isPresented: $showProvImporter,
-                          allowedContentTypes: [.data],
-                          allowsMultipleSelection: false) { result in
-                if case .success(let urls) = result, let url = urls.first {
-                    guard url.pathExtension.lowercased() == "mobileprovision" else {
-                        errorMsg = "请选择 .mobileprovision 描述文件"
-                        return
-                    }
-                    pendingProv = copyToTemp(url)
-                    password = ""
-                    showPasswordAlert = true
+                guard let p12, let prov else {
+                    errorMsg = "请同时选中 .p12 证书和 .mobileprovision 描述文件（可多选）"
+                    return
                 }
+                pendingP12 = p12
+                pendingProv = prov
+                password = ""
+                showPasswordAlert = true
             }
             .alert("输入 p12 密码", isPresented: $showPasswordAlert) {
                 SecureField("密码", text: $password)
