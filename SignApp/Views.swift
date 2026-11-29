@@ -95,7 +95,7 @@ struct AppsView: View {
                 }
             }
             .fileImporter(isPresented: $showImporter,
-                          allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data],
+                          allowedContentTypes: [.data],
                           allowsMultipleSelection: false) { result in
                 handleImport(result)
             }
@@ -133,6 +133,10 @@ struct AppsView: View {
 
     private func handleImport(_ result: Result<[URL], Error>) {
         guard case .success(let urls) = result, let url = urls.first else { return }
+        guard url.pathExtension.lowercased() == "ipa" else {
+            errorMsg = "请选择 .ipa 文件"
+            return
+        }
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         do {
@@ -213,17 +217,25 @@ struct CertsView: View {
                 }
             }
             .fileImporter(isPresented: $showP12Importer,
-                          allowedContentTypes: [UTType(filenameExtension: "p12") ?? .data],
+                          allowedContentTypes: [.data],
                           allowsMultipleSelection: false) { result in
                 if case .success(let urls) = result, let url = urls.first {
+                    guard url.pathExtension.lowercased() == "p12" else {
+                        errorMsg = "请选择 .p12 证书文件"
+                        return
+                    }
                     pendingP12 = copyToTemp(url)
                     showProvImporter = true
                 }
             }
             .fileImporter(isPresented: $showProvImporter,
-                          allowedContentTypes: [UTType(filenameExtension: "mobileprovision") ?? .data],
+                          allowedContentTypes: [.data],
                           allowsMultipleSelection: false) { result in
                 if case .success(let urls) = result, let url = urls.first {
+                    guard url.pathExtension.lowercased() == "mobileprovision" else {
+                        errorMsg = "请选择 .mobileprovision 描述文件"
+                        return
+                    }
                     pendingProv = copyToTemp(url)
                     password = ""
                     showPasswordAlert = true
@@ -310,9 +322,43 @@ struct CertsView: View {
 // MARK: - 设置页
 
 struct SettingsView: View {
+    @State private var selfTestResults: [SelfTest.Result]? = nil
+    @State private var runningSelfTest = false
+
     var body: some View {
         NavigationStack {
             List {
+                Section("自检") {
+                    Button {
+                        runningSelfTest = true
+                        selfTestResults = nil
+                        SelfTest.run { results in
+                            selfTestResults = results
+                            runningSelfTest = false
+                        }
+                    } label: {
+                        HStack {
+                            Text("运行自检（zip / 解析 / 签名）")
+                            Spacer()
+                            if runningSelfTest { ProgressView() }
+                        }
+                    }
+                    .disabled(runningSelfTest)
+                    if let results = selfTestResults {
+                        ForEach(results, id: \.name) { r in
+                            HStack(spacing: 8) {
+                                Image(systemName: r.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                    .foregroundStyle(r.ok ? .green : .red)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(r.name)
+                                    Text(r.detail)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
                 Section("关于") {
                     HStack {
                         Text("签名助手")
