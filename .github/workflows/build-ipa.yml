@@ -1,0 +1,29 @@
+name: Build unsigned ipa
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 XcodeGen
+        run: brew install xcodegen
+
+      - name: 编译并打包
+        run: bash build_ipa.sh
+
+      - name: 上传 ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: SignApp-unsigned-ipa
+          path: build/SignApp-unsigned.ipa
+
+      - name: 写入运行摘要
+        if: always()
+        run: echo "SignApp unsigned IPA build finished." >> "$GITHUB_STEP_SUMMARY"

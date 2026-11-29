@@ -1,0 +1,351 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+// MARK: - 应用页
+
+struct AppsView: View {
+    @EnvironmentObject private var store: Store
+    @State private var showImporter = false
+    @State private var signingApp: ImportedApp? = nil
+    @State private var errorMsg: String? = nil
+    @State private var shareItem: URL? = nil
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !store.signedApps.isEmpty {
+                    Section("已签名") {
+                        ForEach(store.signedApps) { app in
+                            HStack(spacing: 12) {
+                                Image(systemName: "checkmark.seal.fill")
+                                    .font(.system(size: 26))
+                                    .foregroundStyle(.green)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(app.name)
+                                        .font(.system(size: 16, weight: .medium))
+                                    Text("\(app.bundleId) · v\(app.version)")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.secondary)
+                                    Text("证书：\(app.certName)")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button {
+                                    shareItem = store.signedURL(app)
+                                } label: {
+                                    Image(systemName: "square.and.arrow.up")
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        .onDelete { idx in
+                            for i in idx {
+                                try? FileManager.default.removeItem(at: store.signedURL(store.signedApps[i]))
+                            }
+                            store.signedApps.remove(atOffsets: idx)
+                            store.save()
+                        }
+                    }
+                }
+                Section("待签名") {
+                    if store.apps.isEmpty {
+                        Text("还没有应用，点右上角 + 导入 IPA")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(store.apps) { app in
+                        Button { signingApp = app } label: {
+                            HStack(spacing: 12) {
+                                appIcon(app)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(app.displayName)
+                                        .font(.system(size: 16, weight: .medium))
+                                        .foregroundStyle(.black)
+                                    Text("\(app.bundleId) · v\(app.version)")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.secondary)
+                                    Text(String(format: "%.1f MB", app.sizeMB))
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                    .onDelete { idx in
+                        for i in idx {
+                            try? FileManager.default.removeItem(at: store.appURL(store.apps[i]))
+                            try? FileManager.default.removeItem(at: store.iconURL(store.apps[i]))
+                        }
+                        store.apps.remove(atOffsets: idx)
+                        store.save()
+                    }
+                }
+            }
+            .navigationTitle("应用")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showImporter = true } label: {
+                        Image(systemName: "plus")
+                    }
+                }
+            }
+            .fileImporter(isPresented: $showImporter,
+                          allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data],
+                          allowsMultipleSelection: false) { result in
+                handleImport(result)
+            }
+            .sheet(item: $signingApp) { app in
+                SignView(app: app)
+            }
+            .sheet(item: $shareItem) { url in
+                ShareSheet(items: [url])
+            }
+            .alert("出错了", isPresented: Binding(
+                get: { errorMsg != nil },
+                set: { if !$0 { errorMsg = nil } }
+            )) {
+                Button("好", role: .cancel) { errorMsg = nil }
+            } message: {
+                Text(errorMsg ?? "")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func appIcon(_ app: ImportedApp) -> some View {
+        if let data = try? Data(contentsOf: store.iconURL(app)), let img = UIImage(data: data) {
+            Image(uiImage: img)
+                .resizable()
+                .frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+        } else {
+            Image(systemName: "app.fill")
+                .font(.system(size: 40))
+                .foregroundStyle(.gray)
+                .frame(width: 44, height: 44)
+        }
+    }
+
+    private func handleImport(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result, let url = urls.first else { return }
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let (info, tmpDir) = try IPAParser.parse(ipaURL: url)
+            defer { try? FileManager.default.removeItem(at: tmpDir) }
+            var app = ImportedApp(
+                fileName: url.lastPathComponent,
+                displayName: info.displayName,
+                bundleId: info.bundleId,
+                version: info.version,
+                sizeMB: Double((try? Data(contentsOf: url).count) ?? 0) / 1_000_000
+            )
+            try FileManager.default.copyItem(at: url, to: store.appURL(app))
+            if let icon = info.iconData {
+                try? icon.write(to: store.iconURL(app))
+            }
+            app.sizeMB = Double((try? FileManager.default.attributesOfItem(atPath: store.appURL(app).path)[.size] as? Int) ?? 0) / 1_000_000
+            store.apps.insert(app, at: 0)
+            store.save()
+        } catch {
+            errorMsg = "导入失败：\(error.localizedDescription)"
+        }
+    }
+}
+
+// MARK: - 证书页
+
+struct CertsView: View {
+    @EnvironmentObject private var store: Store
+    @State private var showP12Importer = false
+    @State private var showProvImporter = false
+    @State private var pendingP12: URL? = nil
+    @State private var pendingProv: URL? = nil
+    @State private var showPasswordAlert = false
+    @State private var password = ""
+    @State private var errorMsg: String? = nil
+    @State private var checking = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if store.certs.isEmpty {
+                    Text("还没有证书，点右上角 + 导入 .p12 和 .mobileprovision")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(store.certs) { cert in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(cert.name)
+                            .font(.system(size: 16, weight: .medium))
+                        Text("团队：\(cert.teamName)")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                        Text("App ID：\(cert.appId)")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                        if let exp = cert.expiry {
+                            Text("到期：\(exp.formatted(date: .abbreviated, time: .omitted))\(exp < Date() ? "（已过期）" : "")")
+                                .font(.system(size: 13))
+                                .foregroundStyle(exp < Date() ? .red : .secondary)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .onDelete { idx in
+                    for i in idx {
+                        try? FileManager.default.removeItem(at: store.certDir(store.certs[i]))
+                    }
+                    store.certs.remove(atOffsets: idx)
+                    store.save()
+                }
+            }
+            .navigationTitle("证书")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showP12Importer = true } label: {
+                        Image(systemName: "plus")
+                    }
+                }
+            }
+            .fileImporter(isPresented: $showP12Importer,
+                          allowedContentTypes: [UTType(filenameExtension: "p12") ?? .data],
+                          allowsMultipleSelection: false) { result in
+                if case .success(let urls) = result, let url = urls.first {
+                    pendingP12 = copyToTemp(url)
+                    showProvImporter = true
+                }
+            }
+            .fileImporter(isPresented: $showProvImporter,
+                          allowedContentTypes: [UTType(filenameExtension: "mobileprovision") ?? .data],
+                          allowsMultipleSelection: false) { result in
+                if case .success(let urls) = result, let url = urls.first {
+                    pendingProv = copyToTemp(url)
+                    password = ""
+                    showPasswordAlert = true
+                }
+            }
+            .alert("输入 p12 密码", isPresented: $showPasswordAlert) {
+                SecureField("密码", text: $password)
+                Button("取消", role: .cancel) {}
+                Button("验证并保存") { validateAndSave() }
+            } message: {
+                Text("密码只保存在本机应用沙盒内。")
+            }
+            .alert("出错了", isPresented: Binding(
+                get: { errorMsg != nil },
+                set: { if !$0 { errorMsg = nil } }
+            )) {
+                Button("好", role: .cancel) { errorMsg = nil }
+            } message: {
+                Text(errorMsg ?? "")
+            }
+            .overlay {
+                if checking {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("正在验证证书…")
+                    }
+                    .padding(20)
+                    .background(.regularMaterial)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+            }
+        }
+    }
+
+    private func copyToTemp(_ url: URL) -> URL? {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent)
+        do {
+            try FileManager.default.copyItem(at: url, to: dest)
+            return dest
+        } catch {
+            errorMsg = "读取文件失败：\(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    private func validateAndSave() {
+        guard let p12 = pendingP12, let prov = pendingProv else { return }
+        checking = true
+        let pwd = password
+        ZsignCheck.check(provisionPath: prov.path, p12Path: p12.path, p12Password: pwd) { status, expiry, err in
+            DispatchQueue.main.async {
+                checking = false
+                if status == 2 {
+                    errorMsg = "证书验证失败，密码可能不对：\(err ?? "")"
+                    return
+                }
+                let provData = (try? Data(contentsOf: prov)) ?? Data()
+                let info = ProvisionParser.parse(provData)
+                var cert = CertPair(
+                    name: info?.certName.isEmpty == false ? info!.certName : (info?.name ?? "证书"),
+                    teamName: info?.teamName ?? "",
+                    appId: info?.applicationIdentifier ?? "",
+                    password: pwd,
+                    expiry: expiry ?? info?.expiry
+                )
+                let dir = store.certDir(cert)
+                do {
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    try FileManager.default.copyItem(at: p12, to: store.p12URL(cert))
+                    try FileManager.default.copyItem(at: prov, to: store.provURL(cert))
+                    cert.name = cert.name.isEmpty ? "证书" : cert.name
+                    store.certs.insert(cert, at: 0)
+                    store.save()
+                } catch {
+                    errorMsg = "保存失败：\(error.localizedDescription)"
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 设置页
+
+struct SettingsView: View {
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("关于") {
+                    HStack {
+                        Text("签名助手")
+                        Spacer()
+                        Text("1.0").foregroundStyle(.secondary)
+                    }
+                    Text("基于开源 zsign 在本机签名 IPA。证书和密码只保存在本机沙盒，不上传任何服务器。")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+                Section("使用说明") {
+                    Text("1. 在「证书」页导入 .p12 证书和 .mobileprovision 描述文件，输入 p12 密码。")
+                    Text("2. 在「应用」页导入 IPA，点开选择证书后签名。")
+                    Text("3. 签名完成后在「已签名」里点分享，存到文件或发给安装工具。")
+                    Text("注意：描述文件里的设备 UDID 必须包含你的 iPhone 才能安装；个人证书一般 7 天或 1 年到期。")
+                }
+                .font(.system(size: 14))
+            }
+            .navigationTitle("设置")
+        }
+    }
+}
+
+// MARK: - 分享
+
+struct ShareSheet: UIViewControllerRepresentable {
+    var items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
+}
+
+extension URL: Identifiable {
+    public var id: String { absoluteString }
+}

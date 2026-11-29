@@ -1,0 +1,32 @@
+name: SignApp
+options:
+  bundleIdPrefix: com.benediq
+  deploymentTarget:
+    iOS: "16.0"
+packages:
+  Zsign:
+    url: https://github.com/khcrysalis/Zsign-Package
+    branch: package
+targets:
+  SignApp:
+    type: application
+    platform: iOS
+    sources:
+      - SignApp
+    dependencies:
+      - package: Zsign
+        product: Zsign
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.benediq.signapp
+        INFOPLIST_KEY_CFBundleDisplayName: "签名助手"
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: true
+        INFOPLIST_KEY_UILaunchStoryboardName: ""
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: true
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
