@@ -15,13 +15,6 @@ jobs:
       - name: 安装 XcodeGen
         run: brew install xcodegen
 
-      - name: 运行自动测试
-        run: |
-          xcodegen generate
-          UDID=$(xcrun simctl list devices available | grep -oE '[0-9A-Fa-f]{8}-[0-9A-Fa-f-]{27,}' | head -1)
-          echo "Simulator UDID: $UDID"
-          xcodebuild test -project SignApp.xcodeproj -scheme SignApp -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO
-
       - name: 编译并打包
         run: bash build_ipa.sh
 
@@ -30,6 +23,13 @@ jobs:
         with:
           name: SignApp-unsigned-ipa
           path: build/SignApp-unsigned.ipa
+
+      - name: 运行自动测试
+        timeout-minutes: 20
+        run: |
+          UDID=$(xcrun simctl list devices available | grep -oE '[0-9A-Fa-f]{8}-[0-9A-Fa-f-]{27,}' | head -1)
+          echo "Simulator UDID: $UDID"
+          xcodebuild test -project SignApp.xcodeproj -scheme SignApp -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO
 
       - name: 写入运行摘要
         if: always()
