@@ -35,26 +35,27 @@ enum ZipHelper {
 
     static func inflate(_ data: Data, expectedSize: Int) throws -> Data {
         if data.isEmpty { return Data() }
-        var stream = compression_stream()
+        var stream = compression_stream(dst_ptr: nil, dst_size: 0, src_ptr: nil, src_size: 0, state: nil)
         var status = compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
         guard status == COMPRESSION_STATUS_OK else { throw ZipError.inflateFailed }
         defer { compression_stream_destroy(&stream) }
 
         var output = Data()
         let chunkSize = 64 * 1024
-        var outBuffer = [UInt8](repeating: 0, count: chunkSize)
+        let dstPtr = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkSize)
+        defer { dstPtr.deallocate() }
 
         try data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
             guard let base = raw.baseAddress else { return }
             stream.src_ptr = base.assumingMemoryBound(to: UInt8.self)
             stream.src_size = data.count
             repeat {
-                stream.dst_ptr = &outBuffer
+                stream.dst_ptr = dstPtr
                 stream.dst_size = chunkSize
                 status = compression_stream_process(&stream, 0)
                 let produced = chunkSize - stream.dst_size
                 if produced > 0 {
-                    output.append(outBuffer, count: produced)
+                    output.append(dstPtr, count: produced)
                 }
                 if status == COMPRESSION_STATUS_ERROR { throw ZipError.inflateFailed }
             } while status != COMPRESSION_STATUS_END
@@ -64,27 +65,27 @@ enum ZipHelper {
 
     static func deflate(_ data: Data) throws -> Data {
         if data.isEmpty { return Data() }
-        var stream = compression_stream()
+        var stream = compression_stream(dst_ptr: nil, dst_size: 0, src_ptr: nil, src_size: 0, state: nil)
         var status = compression_stream_init(&stream, COMPRESSION_STREAM_ENCODE, COMPRESSION_ZLIB)
         guard status == COMPRESSION_STATUS_OK else { throw ZipError.deflateFailed }
         defer { compression_stream_destroy(&stream) }
 
         var output = Data()
         let chunkSize = 64 * 1024
-        var outBuffer = [UInt8](repeating: 0, count: chunkSize)
+        let dstPtr = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkSize)
+        defer { dstPtr.deallocate() }
 
         try data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
             guard let base = raw.baseAddress else { return }
             stream.src_ptr = base.assumingMemoryBound(to: UInt8.self)
             stream.src_size = data.count
             repeat {
-                stream.dst_ptr = &outBuffer
+                stream.dst_ptr = dstPtr
                 stream.dst_size = chunkSize
-                let flags = Int32(COMPRESSION_STREAM_FINALIZE.rawValue)
-                status = compression_stream_process(&stream, flags)
+                status = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
                 let produced = chunkSize - stream.dst_size
                 if produced > 0 {
-                    output.append(outBuffer, count: produced)
+                    output.append(dstPtr, count: produced)
                 }
                 if status == COMPRESSION_STATUS_ERROR { throw ZipError.deflateFailed }
             } while status != COMPRESSION_STATUS_END
