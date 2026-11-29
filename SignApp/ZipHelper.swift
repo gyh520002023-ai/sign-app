@@ -49,15 +49,26 @@ enum ZipHelper {
             var status = compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
             guard status == COMPRESSION_STATUS_OK else { throw ZipError.inflateFailed }
             defer { compression_stream_destroy(&stream) }
+            var noProgress = 0
             repeat {
                 stream.dst_ptr = dstPtr
                 stream.dst_size = chunkSize
+                let srcBefore = stream.src_size
                 status = compression_stream_process(&stream, 0)
                 let produced = chunkSize - stream.dst_size
                 if produced > 0 {
                     output.append(dstPtr, count: produced)
                 }
                 if status == COMPRESSION_STATUS_ERROR { throw ZipError.inflateFailed }
+                if produced == 0 && stream.src_size == srcBefore {
+                    noProgress += 1
+                    if noProgress > 3 { throw ZipError.inflateFailed }
+                } else {
+                    noProgress = 0
+                }
+                if expectedSize > 0 && output.count > expectedSize + 1024 * 1024 {
+                    throw ZipError.inflateFailed
+                }
             } while status != COMPRESSION_STATUS_END
         }
         return output
@@ -79,15 +90,23 @@ enum ZipHelper {
             var status = compression_stream_init(&stream, COMPRESSION_STREAM_ENCODE, COMPRESSION_ZLIB)
             guard status == COMPRESSION_STATUS_OK else { throw ZipError.deflateFailed }
             defer { compression_stream_destroy(&stream) }
+            var noProgress = 0
             repeat {
                 stream.dst_ptr = dstPtr
                 stream.dst_size = chunkSize
+                let srcBefore = stream.src_size
                 status = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
                 let produced = chunkSize - stream.dst_size
                 if produced > 0 {
                     output.append(dstPtr, count: produced)
                 }
                 if status == COMPRESSION_STATUS_ERROR { throw ZipError.deflateFailed }
+                if produced == 0 && stream.src_size == srcBefore {
+                    noProgress += 1
+                    if noProgress > 3 { throw ZipError.deflateFailed }
+                } else {
+                    noProgress = 0
+                }
             } while status != COMPRESSION_STATUS_END
         }
         return output
