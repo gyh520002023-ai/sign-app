@@ -10,6 +10,7 @@ struct CertPair: Identifiable, Codable {
     var appId: String
     var password: String
     var expiry: Date?
+    var statusNote: String? = nil
     var createdAt: Date = Date()
 }
 

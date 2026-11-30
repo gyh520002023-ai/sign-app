@@ -195,6 +195,11 @@ struct CertsView: View {
                                 .font(.system(size: 13))
                                 .foregroundStyle(exp < Date() ? .red : .secondary)
                         }
+                        if let note = cert.statusNote {
+                            Text(note)
+                                .font(.system(size: 13))
+                                .foregroundStyle(note.hasPrefix("证书已吊销") ? .red : .secondary)
+                        }
                     }
                     .padding(.vertical, 2)
                 }
@@ -284,9 +289,20 @@ struct CertsView: View {
         ZsignCheck.check(provisionPath: prov.path, p12Path: p12.path, p12Password: pwd) { status, expiry, err in
             DispatchQueue.main.async {
                 checking = false
-                if status == 2 {
-                    errorMsg = "证书验证失败，密码可能不对：\(err ?? "")"
+                // 只有密码类错误才阻止导入；OCSP 在线吊销检查失败（网络/响应异常）不阻止保存，
+                // 因为密码对错在加载证书阶段就已判定，吊销状态只是附加信息
+                let errText = err ?? ""
+                let isPasswordError = errText.localizedCaseInsensitiveContains("password")
+                    || errText.contains("Error loading certificate")
+                if status == 2 && isPasswordError {
+                    errorMsg = "p12 密码不对，请重新输入"
                     return
+                }
+                let note: String
+                switch status {
+                case 0: note = "证书有效"
+                case 1: note = "证书已吊销，签名的 App 可能无法安装"
+                default: note = "吊销状态未知（在线检查失败，不影响签名）"
                 }
                 let provData = (try? Data(contentsOf: prov)) ?? Data()
                 let info = ProvisionParser.parse(provData)
@@ -295,7 +311,8 @@ struct CertsView: View {
                     teamName: info?.teamName ?? "",
                     appId: info?.applicationIdentifier ?? "",
                     password: pwd,
-                    expiry: expiry ?? info?.expiry
+                    expiry: expiry ?? info?.expiry,
+                    statusNote: note
                 )
                 let dir = store.certDir(cert)
                 do {
