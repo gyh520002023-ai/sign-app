@@ -49,9 +49,6 @@ final class SignAppTests: XCTestCase {
     }
 
     func testAdhocSign() throws {
-        #if targetEnvironment(simulator)
-        throw XCTSkip("zsign adhoc signing crashes on simulator binaries; covered by on-device self-test")
-        #else
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? fm.removeItem(at: tmp) }
@@ -73,9 +70,9 @@ final class SignAppTests: XCTestCase {
         let plistData = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
         try plistData.write(to: appDir.appendingPathComponent("Info.plist"))
 
-        let ok = Zsign.sign(appPath: appDir.path, adhoc: true)
+        // 注意：zsign 底层会无条件调用 completion 回调，传 nil 会闪退，必须传非空回调
+        let ok = Zsign.sign(appPath: appDir.path, adhoc: true) { _ in }
         XCTAssertTrue(ok, "zsign adhoc sign should succeed")
         XCTAssertTrue(Zsign.checkSigned(appExecutable: exeDest.path), "signed executable should verify")
-        #endif
     }
 }

@@ -141,6 +141,7 @@ struct SignView: View {
                 }
 
                 setStage("正在签名…")
+                // 注意：zsign 底层会无条件调用 completion 回调，传 nil 会闪退，必须传非空回调
                 let ok = Zsign.sign(
                     appPath: appDir.path,
                     provisionPath: cert.map { store.provURL($0).path } ?? "",
@@ -151,9 +152,8 @@ struct SignView: View {
                     customName: dname,
                     customVersion: ver,
                     adhoc: useAdhoc,
-                    removeProvision: rp,
-                    completion: nil
-                )
+                    removeProvision: rp
+                ) { _ in }
                 guard ok else {
                     throw NSError(domain: "Sign", code: 2, userInfo: [NSLocalizedDescriptionKey: "zsign 签名失败，请检查证书和密码"])
                 }

@@ -71,7 +71,8 @@ enum SelfTest {
                 let plistData = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
                 try plistData.write(to: appDir.appendingPathComponent("Info.plist"))
 
-                let ok = Zsign.sign(appPath: appDir.path, adhoc: true)
+                // 注意：zsign 底层会无条件调用 completion 回调，传 nil 会闪退，必须传非空回调
+                let ok = Zsign.sign(appPath: appDir.path, adhoc: true) { _ in }
                 let signed = Zsign.checkSigned(appExecutable: exeDest.path)
                 results.append(Result(name: "zsign Ad-hoc 签名", ok: ok && signed,
                                       detail: ok ? (signed ? "签名成功且校验通过" : "签名完成但校验未通过") : "签名失败"))

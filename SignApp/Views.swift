@@ -94,10 +94,10 @@ struct AppsView: View {
                     }
                 }
             }
-            .fileImporter(isPresented: $showImporter,
-                          allowedContentTypes: [.data, .item],
-                          allowsMultipleSelection: false) { result in
-                handleImport(result)
+            .sheet(isPresented: $showImporter) {
+                DocumentPicker(allowsMultipleSelection: false) { urls in
+                    if let url = urls.first { handleImport(url) }
+                }
             }
             .sheet(item: $signingApp) { app in
                 SignView(app: app)
@@ -131,8 +131,7 @@ struct AppsView: View {
         }
     }
 
-    private func handleImport(_ result: Result<[URL], Error>) {
-        guard case .success(let urls) = result, let url = urls.first else { return }
+    private func handleImport(_ url: URL) {
         guard url.pathExtension.lowercased() == "ipa" else {
             errorMsg = "请选择 .ipa 文件"
             return
@@ -215,27 +214,26 @@ struct CertsView: View {
                     }
                 }
             }
-            .fileImporter(isPresented: $showImporter,
-                          allowedContentTypes: [.data, .item],
-                          allowsMultipleSelection: true) { result in
-                guard case .success(let urls) = result else { return }
-                var p12: URL? = nil
-                var prov: URL? = nil
-                for url in urls {
-                    switch url.pathExtension.lowercased() {
-                    case "p12": p12 = copyToTemp(url)
-                    case "mobileprovision": prov = copyToTemp(url)
-                    default: break
+            .sheet(isPresented: $showImporter) {
+                DocumentPicker(allowsMultipleSelection: true) { urls in
+                    var p12: URL? = nil
+                    var prov: URL? = nil
+                    for url in urls {
+                        switch url.pathExtension.lowercased() {
+                        case "p12": p12 = copyToTemp(url)
+                        case "mobileprovision": prov = copyToTemp(url)
+                        default: break
+                        }
                     }
+                    guard let p12, let prov else {
+                        errorMsg = "请同时选中 .p12 证书和 .mobileprovision 描述文件（可多选）"
+                        return
+                    }
+                    pendingP12 = p12
+                    pendingProv = prov
+                    password = ""
+                    showPasswordAlert = true
                 }
-                guard let p12, let prov else {
-                    errorMsg = "请同时选中 .p12 证书和 .mobileprovision 描述文件（可多选）"
-                    return
-                }
-                pendingP12 = p12
-                pendingProv = prov
-                password = ""
-                showPasswordAlert = true
             }
             .alert("输入 p12 密码", isPresented: $showPasswordAlert) {
                 SecureField("密码", text: $password)
@@ -374,6 +372,32 @@ struct SettingsView: View {
                 .font(.system(size: 14))
             }
             .navigationTitle("设置")
+        }
+    }
+}
+
+// MARK: - 文件选择（UIKit，避免 SwiftUI fileImporter 在部分 iOS 版本上点选无反应）
+
+struct DocumentPicker: UIViewControllerRepresentable {
+    var allowsMultipleSelection: Bool
+    var onPick: ([URL]) -> Void
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data, .item], asCopy: true)
+        picker.allowsMultipleSelection = allowsMultipleSelection
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ vc: UIDocumentPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onPick: ([URL]) -> Void
+        init(onPick: @escaping ([URL]) -> Void) { self.onPick = onPick }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            onPick(urls)
         }
     }
 }
