@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Zsign
 
 /// 证书状态检查（0 正常 / 1 已吊销 / 2 出错）
@@ -32,6 +33,10 @@ struct SignView: View {
     @State private var otaBaseURL = ""
     @State private var showOtaShare = false
     @State private var otaShareURLs: [URL] = []
+    @State private var uploading = false
+    @State private var uploadStage: String? = nil
+    @State private var installLink: String? = nil
+    @State private var copiedLink = false
 
     private var selectedCert: CertPair? {
         store.certs.first { $0.id == selectedCertId } ?? store.certs.first
@@ -90,9 +95,32 @@ struct SignView: View {
                             Label("分享 / 保存 IPA", systemImage: "square.and.arrow.up")
                         }
                         Button {
+                            if otaBaseURL.isEmpty { otaBaseURL = store.otaBaseURL }
                             showOtaSheet = true
                         } label: {
                             Label("生成 OTA 安装文件", systemImage: "link")
+                        }
+                        Button {
+                            uploadOta()
+                        } label: {
+                            Label(uploading ? (uploadStage ?? "正在上传…") : "上传并生成安装链接", systemImage: "icloud.and.arrow.up")
+                        }
+                        .disabled(uploading)
+                        if let link = installLink {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("安装链接（手机浏览器打开）")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.secondary)
+                                Text(link)
+                                    .font(.system(size: 13))
+                                    .textSelection(.enabled)
+                                Button {
+                                    UIPasteboard.general.string = link
+                                    copiedLink = true
+                                } label: {
+                                    Label(copiedLink ? "已复制" : "复制链接", systemImage: "doc.on.doc")
+                                }
+                            }
                         }
                     }
                 }
@@ -162,14 +190,7 @@ struct SignView: View {
             .replacingOccurrences(of: ">", with: "&gt;")
     }
 
-    private func generateOta() {
-        guard let done = doneSigned else { return }
-        var base = otaBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        while base.hasSuffix("/") { base.removeLast() }
-        guard base.hasPrefix("https://") else {
-            errorMsg = "OTA 地址必须是 https:// 开头"
-            return
-        }
+    private func makeOtaFiles(done: SignedApp, base: String) -> (manifestName: String, manifestData: Data, htmlName: String, htmlData: Data) {
         let encName = done.fileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? done.fileName
         let ipaURLStr = "\(base)/\(encName)"
         let stem = (done.fileName as NSString).deletingPathExtension
@@ -221,16 +242,82 @@ struct SignView: View {
         </body>
         </html>
         """
-        let manifestURL = store.signedDir.appendingPathComponent(manifestName)
-        let htmlURL = store.signedDir.appendingPathComponent(htmlName)
+        return (manifestName, Data(manifest.utf8), htmlName, Data(html.utf8))
+    }
+
+    private func generateOta() {
+        guard let done = doneSigned else { return }
+        var base = otaBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        while base.hasSuffix("/") { base.removeLast() }
+        guard base.hasPrefix("https://") else {
+            errorMsg = "OTA 地址必须是 https:// 开头"
+            return
+        }
+        let ota = makeOtaFiles(done: done, base: base)
+        let manifestURL = store.signedDir.appendingPathComponent(ota.manifestName)
+        let htmlURL = store.signedDir.appendingPathComponent(ota.htmlName)
         do {
-            try Data(manifest.utf8).write(to: manifestURL)
-            try Data(html.utf8).write(to: htmlURL)
+            try ota.manifestData.write(to: manifestURL)
+            try ota.htmlData.write(to: htmlURL)
             otaShareURLs = [store.signedURL(done), manifestURL, htmlURL]
             showOtaSheet = false
             showOtaShare = true
         } catch {
             errorMsg = "生成 OTA 文件失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func uploadOta() {
+        guard let done = doneSigned else { return }
+        let config = store.cfConfig
+        guard !config.token.isEmpty else {
+            errorMsg = "请先到「设置」页填写 Cloudflare API Token"
+            return
+        }
+        var base = config.baseURL
+        while base.hasSuffix("/") { base.removeLast() }
+        guard base.hasPrefix("https://") else {
+            errorMsg = "托管地址必须是 https:// 开头，请到「设置」页检查"
+            return
+        }
+        let ota = makeOtaFiles(done: done, base: base)
+        uploading = true
+        uploadStage = "正在准备…"
+        installLink = nil
+        copiedLink = false
+        Task {
+            do {
+                let ipaData = try Data(contentsOf: store.signedURL(done))
+                guard ipaData.count <= 25_000_000 else {
+                    throw NSError(domain: "OTA", code: 1, userInfo: [NSLocalizedDescriptionKey: "IPA 超过 Pages 单文件 25MB 上限，无法上传"])
+                }
+                var files: [(path: String, data: Data, contentType: String)] = [
+                    ("/" + done.fileName, ipaData, "application/octet-stream"),
+                    ("/" + ota.manifestName, ota.manifestData, "text/xml"),
+                    ("/" + ota.htmlName, ota.htmlData, "text/html")
+                ]
+                if store.otaManifest["/index.html"] == nil {
+                    let index = "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>OTA</title></head><body style=\"font-family:-apple-system,sans-serif;text-align:center;padding:40px 20px\"><h2>OTA 托管</h2><p>安装链接由签名助手生成。</p></body></html>"
+                    files.append(("/index.html", Data(index.utf8), "text/html"))
+                }
+                let newManifest = try await CloudflarePages.deploy(files: files, existing: store.otaManifest, config: config) { stage in
+                    DispatchQueue.main.async { uploadStage = stage }
+                }
+                await MainActor.run {
+                    store.otaManifest = newManifest
+                    store.save()
+                    uploading = false
+                    uploadStage = nil
+                    let encHtml = ota.htmlName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ota.htmlName
+                    installLink = "\(base)/\(encHtml)"
+                }
+            } catch {
+                await MainActor.run {
+                    uploading = false
+                    uploadStage = nil
+                    errorMsg = "上传失败：\(error.localizedDescription)"
+                }
+            }
         }
     }
 

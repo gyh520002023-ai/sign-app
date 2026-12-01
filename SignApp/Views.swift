@@ -424,12 +424,35 @@ struct CertDetailView: View {
 // MARK: - 设置页
 
 struct SettingsView: View {
+    @EnvironmentObject private var store: Store
     @State private var selfTestResults: [SelfTest.Result]? = nil
     @State private var runningSelfTest = false
 
     var body: some View {
         NavigationStack {
             List {
+                Section("OTA 托管（Cloudflare Pages）") {
+                    SecureField("API Token", text: $store.cfToken)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("Account ID", text: $store.cfAccountId)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("项目名", text: $store.cfProject)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("托管地址", text: $store.otaBaseURL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    Text("签名后点「上传并生成安装链接」，会把 IPA 传到这个 Pages 项目并生成安装页。令牌只保存在本机。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .onChange(of: store.cfToken) { _ in store.save() }
+                .onChange(of: store.cfAccountId) { _ in store.save() }
+                .onChange(of: store.cfProject) { _ in store.save() }
+                .onChange(of: store.otaBaseURL) { _ in store.save() }
                 Section("自检") {
                     Button {
                         runningSelfTest = true

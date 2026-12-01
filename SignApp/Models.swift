@@ -41,6 +41,21 @@ final class Store: ObservableObject {
     @Published var apps: [ImportedApp] = []
     @Published var signedApps: [SignedApp] = []
 
+    // OTA 托管（Cloudflare Pages）设置，只保存在本机
+    @Published var cfToken: String = ""
+    @Published var cfAccountId: String = "ca5ece7717a29170c011d1269ff377f4"
+    @Published var cfProject: String = "ota"
+    @Published var otaBaseURL: String = "https://ota-4sv.pages.dev"
+    // 已部署到 Pages 的文件清单 path -> hash（每次部署合并保留，旧安装链接不失效）
+    @Published var otaManifest: [String: String] = [:]
+
+    var cfConfig: CFPagesConfig {
+        CFPagesConfig(token: cfToken.trimmingCharacters(in: .whitespacesAndNewlines),
+                      accountId: cfAccountId.trimmingCharacters(in: .whitespacesAndNewlines),
+                      project: cfProject.trimmingCharacters(in: .whitespacesAndNewlines),
+                      baseURL: otaBaseURL.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     let fm = FileManager.default
 
     var docs: URL { fm.urls(for: .documentDirectory, in: .userDomainMask)[0] }
@@ -68,6 +83,9 @@ final class Store: ObservableObject {
         if let d = try? enc.encode(certs) { try? d.write(to: docs.appendingPathComponent("certs.json")) }
         if let d = try? enc.encode(apps) { try? d.write(to: docs.appendingPathComponent("apps.json")) }
         if let d = try? enc.encode(signedApps) { try? d.write(to: docs.appendingPathComponent("signed.json")) }
+        let cf = CFSettings(token: cfToken, accountId: cfAccountId, project: cfProject, baseURL: otaBaseURL)
+        if let d = try? enc.encode(cf) { try? d.write(to: docs.appendingPathComponent("cfsettings.json")) }
+        if let d = try? enc.encode(otaManifest) { try? d.write(to: docs.appendingPathComponent("otamanifest.json")) }
     }
 
     func load() {
@@ -79,7 +97,23 @@ final class Store: ObservableObject {
            let v = try? dec.decode([ImportedApp].self, from: d) { apps = v }
         if let d = try? Data(contentsOf: docs.appendingPathComponent("signed.json")),
            let v = try? dec.decode([SignedApp].self, from: d) { signedApps = v }
+        if let d = try? Data(contentsOf: docs.appendingPathComponent("cfsettings.json")),
+           let v = try? dec.decode(CFSettings.self, from: d) {
+            cfToken = v.token
+            cfAccountId = v.accountId
+            cfProject = v.project
+            otaBaseURL = v.baseURL
+        }
+        if let d = try? Data(contentsOf: docs.appendingPathComponent("otamanifest.json")),
+           let v = try? dec.decode([String: String].self, from: d) { otaManifest = v }
     }
+}
+
+struct CFSettings: Codable {
+    var token: String
+    var accountId: String
+    var project: String
+    var baseURL: String
 }
 
 // MARK: - 描述文件解析

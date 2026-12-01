@@ -75,4 +75,21 @@ final class SignAppTests: XCTestCase {
         XCTAssertTrue(ok, "zsign adhoc sign should succeed")
         XCTAssertTrue(Zsign.checkSigned(appExecutable: exeDest.path), "signed executable should verify")
     }
+
+    func testBlake3Vectors() {
+        XCTAssertEqual(Blake3.hashHex(Data()),
+                       "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262")
+        XCTAssertEqual(Blake3.hashHex(Data("abc".utf8)),
+                       "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85")
+        XCTAssertEqual(Blake3.hashHex(Data(repeating: 0x61, count: 1025)),
+                       "c59d2e12583df14d951e757a42f1734d355c8c5b1db6b6a33ab2bfabeed40c7d")
+        XCTAssertEqual(Blake3.hashHex(Data(repeating: 0x61, count: 2048)),
+                       "11654ac17d073b0905429320fee0a34776cb5f10a9767287c70b627fc4f45539")
+    }
+
+    func testPagesHash() {
+        // 与 wrangler 一致：BLAKE3(base64(内容) + 扩展名) hex 前 32 位
+        XCTAssertEqual(CloudflarePages.pagesHash(data: Data("hello ota".utf8), ext: "txt"),
+                       "a906eca596f409b45ec311ae4932a42f")
+    }
 }
