@@ -28,6 +28,10 @@ struct SignView: View {
     @State private var errorMsg: String? = nil
     @State private var doneSigned: SignedApp? = nil
     @State private var shareItem: URL? = nil
+    @State private var showOtaSheet = false
+    @State private var otaBaseURL = ""
+    @State private var showOtaShare = false
+    @State private var otaShareURLs: [URL] = []
 
     private var selectedCert: CertPair? {
         store.certs.first { $0.id == selectedCertId } ?? store.certs.first
@@ -85,6 +89,11 @@ struct SignView: View {
                         } label: {
                             Label("分享 / 保存 IPA", systemImage: "square.and.arrow.up")
                         }
+                        Button {
+                            showOtaSheet = true
+                        } label: {
+                            Label("生成 OTA 安装文件", systemImage: "link")
+                        }
                     }
                 }
             }
@@ -103,6 +112,35 @@ struct SignView: View {
             .sheet(item: $shareItem) { url in
                 ShareSheet(items: [url])
             }
+            .sheet(isPresented: $showOtaSheet) {
+                NavigationStack {
+                    Form {
+                        Section("托管地址") {
+                            TextField("https://你的域名/目录", text: $otaBaseURL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .keyboardType(.URL)
+                            Text("生成后把 3 个文件（IPA、manifest、install 页面）上传到这个 HTTPS 地址下，手机打开 install 页面点「点击安装」即可。")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .navigationTitle("OTA 安装")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("取消") { showOtaSheet = false }
+                        }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("生成") { generateOta() }
+                                .fontWeight(.semibold)
+                        }
+                    }
+                }
+            }
+            .sheet(isPresented: $showOtaShare) {
+                ShareSheet(items: otaShareURLs)
+            }
             .alert("签名失败", isPresented: Binding(
                 get: { errorMsg != nil },
                 set: { if !$0 { errorMsg = nil } }
@@ -116,6 +154,84 @@ struct SignView: View {
 
     private func setStage(_ s: String?) {
         DispatchQueue.main.async { stage = s }
+    }
+
+    private func xmlEscape(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+    }
+
+    private func generateOta() {
+        guard let done = doneSigned else { return }
+        var base = otaBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        while base.hasSuffix("/") { base.removeLast() }
+        guard base.hasPrefix("https://") else {
+            errorMsg = "OTA 地址必须是 https:// 开头"
+            return
+        }
+        let encName = done.fileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? done.fileName
+        let ipaURLStr = "\(base)/\(encName)"
+        let stem = (done.fileName as NSString).deletingPathExtension
+        let manifestName = stem + "-manifest.plist"
+        let htmlName = stem + "-install.html"
+        let manifest = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>items</key>
+            <array>
+                <dict>
+                    <key>assets</key>
+                    <array>
+                        <dict>
+                            <key>kind</key>
+                            <string>software-package</string>
+                            <key>url</key>
+                            <string>\(xmlEscape(ipaURLStr))</string>
+                        </dict>
+                    </array>
+                    <key>metadata</key>
+                    <dict>
+                        <key>bundle-identifier</key>
+                        <string>\(xmlEscape(done.bundleId))</string>
+                        <key>bundle-version</key>
+                        <string>\(xmlEscape(done.version))</string>
+                        <key>kind</key>
+                        <string>software</string>
+                        <key>title</key>
+                        <string>\(xmlEscape(done.name))</string>
+                    </dict>
+                </dict>
+            </array>
+        </dict>
+        </plist>
+        """
+        let encManifest = manifestName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? manifestName
+        let manifestURLStr = "\(base)/\(encManifest)"
+        let html = """
+        <!DOCTYPE html>
+        <html lang="zh-CN">
+        <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>安装 \(xmlEscape(done.name))</title></head>
+        <body style="font-family:-apple-system,sans-serif;text-align:center;padding:40px 20px">
+        <h2>\(xmlEscape(done.name))</h2>
+        <p><a href="itms-services://?action=download-manifest&url=\(manifestURLStr)" style="display:inline-block;padding:14px 28px;background:#007aff;color:#fff;border-radius:10px;text-decoration:none;font-size:17px">点击安装</a></p>
+        </body>
+        </html>
+        """
+        let manifestURL = store.signedDir.appendingPathComponent(manifestName)
+        let htmlURL = store.signedDir.appendingPathComponent(htmlName)
+        do {
+            try Data(manifest.utf8).write(to: manifestURL)
+            try Data(html.utf8).write(to: htmlURL)
+            otaShareURLs = [store.signedURL(done), manifestURL, htmlURL]
+            showOtaSheet = false
+            showOtaShare = true
+        } catch {
+            errorMsg = "生成 OTA 文件失败：\(error.localizedDescription)"
+        }
     }
 
     private func startSign() {
