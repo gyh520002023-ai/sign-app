@@ -172,6 +172,7 @@ struct CertsView: View {
     @State private var password = ""
     @State private var errorMsg: String? = nil
     @State private var checking = false
+    @State private var detailCert: CertPair? = nil
 
     var body: some View {
         NavigationStack {
@@ -181,27 +182,31 @@ struct CertsView: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(store.certs) { cert in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(cert.name)
-                            .font(.system(size: 16, weight: .medium))
-                        Text("团队：\(cert.teamName)")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                        Text("App ID：\(cert.appId)")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                        if let exp = cert.expiry {
-                            Text("到期：\(exp.formatted(date: .abbreviated, time: .omitted))\(exp < Date() ? "（已过期）" : "")")
+                    Button { detailCert = cert } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(cert.name)
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(.primary)
+                            Text("团队：\(cert.teamName)")
                                 .font(.system(size: 13))
-                                .foregroundStyle(exp < Date() ? .red : .secondary)
-                        }
-                        if let note = cert.statusNote {
-                            Text(note)
+                                .foregroundStyle(.secondary)
+                            Text("App ID：\(cert.appId)")
                                 .font(.system(size: 13))
-                                .foregroundStyle(note.hasPrefix("证书已吊销") ? .red : .secondary)
+                                .foregroundStyle(.secondary)
+                            if let exp = cert.expiry {
+                                Text("到期：\(exp.formatted(date: .abbreviated, time: .omitted))\(exp < Date() ? "（已过期）" : "")")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(exp < Date() ? .red : .secondary)
+                            }
+                            if let note = cert.statusNote {
+                                Text(note)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(note.hasPrefix("证书已吊销") ? .red : .secondary)
+                            }
                         }
+                        .padding(.vertical, 2)
                     }
-                    .padding(.vertical, 2)
+                    .buttonStyle(.plain)
                 }
                 .onDelete { idx in
                     for i in idx {
@@ -239,6 +244,9 @@ struct CertsView: View {
                     password = ""
                     showPasswordAlert = true
                 }
+            }
+            .sheet(item: $detailCert) { cert in
+                CertDetailView(cert: cert)
             }
             .alert("输入 p12 密码", isPresented: $showPasswordAlert) {
                 SecureField("密码", text: $password)
@@ -324,6 +332,89 @@ struct CertsView: View {
                     store.save()
                 } catch {
                     errorMsg = "保存失败：\(error.localizedDescription)"
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 证书详情（UDID 列表与检查）
+
+struct CertDetailView: View {
+    let cert: CertPair
+    @EnvironmentObject private var store: Store
+    @Environment(\.dismiss) private var dismiss
+    @State private var checkUdid = ""
+    @State private var checkResult: String? = nil
+    @State private var checkOK = false
+
+    private var info: ProvisionParser.Info? {
+        guard let data = try? Data(contentsOf: store.provURL(cert)) else { return nil }
+        return ProvisionParser.parse(data)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("证书") {
+                    LabeledContent("名称", value: cert.name)
+                    LabeledContent("团队", value: cert.teamName)
+                    LabeledContent("App ID", value: cert.appId)
+                    if let exp = cert.expiry {
+                        LabeledContent("到期", value: exp.formatted(date: .abbreviated, time: .omitted))
+                    }
+                    if let note = cert.statusNote {
+                        LabeledContent("状态", value: note)
+                    }
+                }
+                Section("描述文件包含的 UDID（\(info?.devices.count ?? 0) 台）") {
+                    if let devices = info?.devices, !devices.isEmpty {
+                        ForEach(devices, id: \.self) { udid in
+                            Text(udid)
+                                .font(.system(size: 12, design: .monospaced))
+                                .textSelection(.enabled)
+                        }
+                    } else {
+                        Text("没有设备列表：这类描述文件不限制设备（企业/分发），或解析失败。")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Section("检查 UDID 是否在描述文件里") {
+                    TextField("粘贴 UDID", text: $checkUdid)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.system(size: 13, design: .monospaced))
+                    Button("检查") {
+                        let target = checkUdid.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !target.isEmpty else { return }
+                        let devices = info?.devices ?? []
+                        if devices.isEmpty {
+                            checkOK = true
+                            checkResult = "该描述文件不限制设备，任何 UDID 都可安装"
+                        } else if devices.contains(where: { $0.caseInsensitiveCompare(target) == .orderedSame }) {
+                            checkOK = true
+                            checkResult = "在描述文件里，可以安装"
+                        } else {
+                            checkOK = false
+                            checkResult = "不在描述文件里，签了也装不上。需要去苹果开发者后台把这个 UDID 加进去，重新生成描述文件再导入。"
+                        }
+                    }
+                    if let r = checkResult {
+                        Label(r, systemImage: checkOK ? "checkmark.circle.fill" : "xmark.circle.fill")
+                            .foregroundStyle(checkOK ? .green : .red)
+                            .font(.system(size: 13))
+                    }
+                    Text("本机 UDID 获取：数据线连电脑，爱思助手或 Finder 里就能看到，复制过来粘贴检查。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("证书详情")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭") { dismiss() }
                 }
             }
         }

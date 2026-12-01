@@ -94,6 +94,7 @@ enum ProvisionParser {
         var expiry: Date? = nil
         var certName: String = ""
         var deviceCount: Int = 0
+        var devices: [String] = []
     }
 
     static func parse(_ data: Data) -> Info? {
@@ -111,7 +112,8 @@ enum ProvisionParser {
         if let ent = dict["Entitlements"] as? [String: Any] {
             info.applicationIdentifier = ent["application-identifier"] as? String ?? ""
         }
-        info.deviceCount = (dict["ProvisionedDevices"] as? [String])?.count ?? 0
+        info.devices = dict["ProvisionedDevices"] as? [String] ?? []
+        info.deviceCount = info.devices.count
         if let certs = dict["DeveloperCertificates"] as? [Data], let first = certs.first,
            let cert = SecCertificateCreateWithData(nil, first as CFData),
            let summary = SecCertificateCopySubjectSummary(cert) {
